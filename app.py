@@ -73,8 +73,12 @@ def submit_complaint(student_id: int, category: str, description: str) -> tuple[
             conn.close()
 
 
-def get_complaints(status_filter: str | None = None) -> pd.DataFrame:
-    """Fetch complaints joined with student details, optionally filtered by status."""
+def get_complaints(
+    status_filter: str | None = None,
+    category_filter: str | None = None,
+    search_query: str | None = None,
+) -> pd.DataFrame:
+    """Fetch complaints joined with student details, with optional search and filters."""
     conn = None
     try:
         conn = get_connection()
@@ -92,13 +96,33 @@ def get_complaints(status_filter: str | None = None) -> pd.DataFrame:
             FROM complaints c
             JOIN students s ON c.student_id = s.student_id
         """
-        if status_filter:
-            rows = conn.execute(
-                base_query + " WHERE c.status = ? ORDER BY c.complaint_id DESC",
-                (status_filter,),
-            ).fetchall()
-        else:
-            rows = conn.execute(base_query + " ORDER BY c.complaint_id DESC").fetchall()
+        conditions = []
+        params: list[object] = []
+
+        if status_filter and status_filter != "All":
+            conditions.append("c.status = ?")
+            params.append(status_filter)
+
+        if category_filter and category_filter != "All":
+            conditions.append("c.category = ?")
+            params.append(category_filter)
+
+        if search_query and search_query.strip():
+            term = search_query.strip()
+            like_term = f"%{term}%"
+            if term.isdigit():
+                conditions.append(
+                    "(c.complaint_id = ? OR LOWER(s.usn) LIKE LOWER(?) OR LOWER(s.name) LIKE LOWER(?))"
+                )
+                params.extend([int(term), like_term, like_term])
+            else:
+                conditions.append("(LOWER(s.usn) LIKE LOWER(?) OR LOWER(s.name) LIKE LOWER(?))")
+                params.extend([like_term, like_term])
+
+        if conditions:
+            base_query += " WHERE " + " AND ".join(conditions)
+
+        rows = conn.execute(base_query + " ORDER BY c.complaint_id DESC", params).fetchall()
 
         if not rows:
             return pd.DataFrame(
@@ -243,9 +267,18 @@ def render_submit_complaint():
                     st.error(msg)
 
 
-def render_complaint_table(status_filter: str | None, empty_message: str):
-    """Fetch and render a complaints table for the given status filter."""
-    df = get_complaints(status_filter)
+def render_complaint_table(
+    status_filter: str | None,
+    empty_message: str,
+    category_filter: str | None = None,
+    search_query: str | None = None,
+):
+    """Fetch and render a complaints table for the given search and filter options."""
+    df = get_complaints(
+        status_filter=status_filter,
+        category_filter=category_filter,
+        search_query=search_query,
+    )
     if df.empty:
         st.info(empty_message)
     else:
@@ -254,14 +287,30 @@ def render_complaint_table(status_filter: str | None, empty_message: str):
 
 def render_view_complaints():
     st.header("View Complaints")
-    st.write("Browse all submitted complaints or filter by Pending and Resolved status.")
+    st.write("Search, filter, and browse submitted complaints.")
 
     tab_all, tab_pending, tab_resolved = st.tabs(
         ["All Complaints", "Pending Complaints", "Resolved Complaints"]
     )
 
     with tab_all:
-        render_complaint_table(None, "No complaints have been submitted yet.")
+        col1, col2, col3 = st.columns([2, 1, 1])
+        with col1:
+            search_query = st.text_input(
+                "Search Complaints",
+                placeholder="Search by Student USN, Student Name, or Complaint ID",
+            )
+        with col2:
+            category_filter = st.selectbox("Filter by Category", ["All"] + CATEGORIES)
+        with col3:
+            status_filter = st.selectbox("Filter by Status", ["All"] + STATUS_OPTIONS)
+
+        render_complaint_table(
+            status_filter=status_filter,
+            category_filter=category_filter,
+            search_query=search_query,
+            empty_message="No complaints match your search or filter criteria.",
+        )
 
     with tab_pending:
         render_complaint_table("Pending", "No pending complaints found.")
