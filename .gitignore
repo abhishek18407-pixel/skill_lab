@@ -1,0 +1,14 @@
+# Python virtual environment
+venv/
+.venv/
+
+# Byte-compiled / cache files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Temporary & OS files
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
